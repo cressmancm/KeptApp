@@ -20,7 +20,7 @@ import Security
 /// (build.sh); a build without one, such as a self-signed contributor build,
 /// falls back to the login keychain, hardened as far as it goes there.
 enum SettingsSeal {
-    static let service = "com.chipcressman.Kept.settings-seal"
+    static let service = "\(Distribution.identifier).settings-seal"
     static let account = "destination"
 
     enum Store: Equatable {

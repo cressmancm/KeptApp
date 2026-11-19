@@ -165,6 +165,12 @@ enum ChildEnvironment {
             environment["HOME"] = String(cString: account.pointee.pw_dir)
         }
         environment["TMPDIR"] = systemTemporaryDirectory()
+        // In the App Sandbox a child can only write inside Kept's container,
+        // so that's where its home and its temporary files are.
+        if Distribution.isSandboxed {
+            environment["HOME"] = NSHomeDirectory()
+            environment["TMPDIR"] = NSTemporaryDirectory()
+        }
         return environment
     }
 

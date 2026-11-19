@@ -688,7 +688,9 @@ final class BackupController {
         }
         Task { [weak self, statsLane] in
             let outcome = await statsLane.run(timeout: Config.volumeCallTimeoutSecs) {
-                (mounted: destination.isMounted, free: destination.volumeStats()?.freeBytes)
+                // The sandbox: nothing about the folder reads without this.
+                DestinationAccess.open(destination)
+                return (mounted: destination.isMounted, free: destination.volumeStats()?.freeBytes)
             }
             guard let self, self.destination == destination else { return }
             switch outcome {
@@ -719,7 +721,10 @@ final class BackupController {
     /// Not before setup is done: the welcome screen is where Kept says it
     /// checks. Not outside an app bundle either, which has no version to
     /// compare.
+    ///
+    /// The App Store flavor doesn't contain the check: the store updates it.
     func checkForUpdatesIfDue(now: Date = .now) {
+        #if !KEPT_APP_STORE
         let defaults = UserDefaults.standard
         guard checkForUpdates, hasCompletedOnboarding, !updateCheckInFlight,
             Bundle.main.bundleURL.pathExtension == "app",
@@ -743,6 +748,7 @@ final class BackupController {
             defaults.set(newer ? latest.version : nil, forKey: Preferences.availableUpdateVersion)
             availableUpdate = newer ? latest : nil
         }
+        #endif
     }
 
     /// The release found last time, if it's still newer than this copy. After
@@ -1072,6 +1078,7 @@ final class BackupController {
 
     /// The update the panel and Settings offer. Nothing while checking is off.
     var displayAvailableUpdate: UpdateCheck.Release? {
+        if Distribution.isAppStore { return nil }
         #if KEPT_REVIEW_TOOLS
         if updatePreview { return UpdateCheck.Release(version: "9.9") }
         #endif
@@ -1154,8 +1161,12 @@ final class BackupController {
     private(set) var isUninstalling = false
 
     /// Settings → Advanced → Remove Kept. See UninstallFlow.
+    ///
+    /// Not in the App Store flavor, which has no button for it: the sandbox
+    /// refuses most of what removal does, and deleting the app there removes
+    /// its container.
     func beginUninstall() {
-        guard !isUninstalling else { return }
+        guard !Distribution.isAppStore, !isUninstalling else { return }
         // From the first dialog on, nothing starts. AppKit's modal loop
         // services timers, so a scheduled, retry or plug-in start used to be
         // able to begin while the confirmation was open, and the removal then

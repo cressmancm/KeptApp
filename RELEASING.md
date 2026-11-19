@@ -51,6 +51,21 @@ Follow the earlier releases:
 - **Requirements:** macOS 26 or later, Apple silicon, room for the library.
 - **Checksum:** the zip's SHA-256.
 
+## The Mac App Store
+
+Not released yet. The plan is to submit the store version first, and keep the direct download until Apple approves it.
+
+Once: an Apple Distribution certificate, a Mac Installer Distribution certificate, and a Mac App Store Connect provisioning profile for `com.chipcressman.Kept`, saved as `app/KeptAppStore.provisionprofile`.
+
+```bash
+cd app
+./package-app-store.sh    # leaves dist/Kept-<version>-app-store.pkg, and uploads nothing
+```
+
+Upload the package with the Transporter app, and try it through TestFlight before sending it to review. Don't open the package on a Mac that runs the direct download unless you mean to switch: it installs over Kept in Applications, and the first launch moves the backup index into the sandbox container.
+
+Still to check on a TestFlight build: a backup that runs to the end (the move to `Removed from Photos`), a scheduled backup, the reconnect to a share, and the state carried over from the direct download.
+
 ## After
 
 From 1.2 on, Kept checks GitHub once a day, so people see the new version in the menubar within a day. Copies older than 1.2 don't check, and reach the release only through the README and GitHub.

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements for the bundled Python interpreter in the Mac App Store flavor.
+  Exactly these two: a helper that inherits its parent's sandbox may claim
+  nothing else. It gets whatever Kept has when Kept starts it, the chosen
+  backup folder included (measured 2026-11-18: the interpreter exported into a
+  folder picked in Kept's panel). Started by anything that isn't sandboxed, it
+  is killed at launch, which is why build.sh applies this after its smoke test.
+-->
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.app-sandbox</key>
+    <true/>
+    <key>com.apple.security.inherit</key>
+    <true/>
+</dict>
+</plist>

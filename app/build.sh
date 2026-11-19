@@ -26,6 +26,18 @@
 # in the login keychain; KEPT_ALLOW_NO_PROFILE=1 builds one anyway. Kept Dev and
 # ad-hoc builds use the login keychain.
 #
+# KEPT_APP_STORE=1 makes the Mac App Store flavor instead: compiled with
+# KEPT_APP_STORE, signed with the App Sandbox entitlements
+# (app-store-entitlements.plist), and left at .build/app-store/Kept.app. It is
+# never installed by this script, so it can't replace the Kept you use.
+#
+# It also gets an identifier of its own, com.chipcressman.Kept.StoreTest, so
+# opening it doesn't quit the installed Kept (SingleInstance) or share its
+# permissions, daily check, or keychain key. That identifier has no
+# provisioning profile, so the test build seals the backup folder with a key in
+# the login keychain. KEPT_APP_STORE_ID names another, such as the real one for
+# a submission.
+#
 # Options:
 #   --force       install even while a backup is running
 #   --no-install  build and sign .build/Kept.app, leave /Applications alone
@@ -56,6 +68,16 @@ for arg in "$@"; do
         *) echo "!!  Unknown option: $arg"; exit 2 ;;
     esac
 done
+APP_STORE="${KEPT_APP_STORE:-0}"
+if [[ $APP_STORE == 1 ]]; then
+    BUNDLE="$APP_DIR/.build/app-store/Kept.app"
+    INSTALL=0
+fi
+STORE_ID="${KEPT_APP_STORE_ID:-com.chipcressman.Kept.StoreTest}"
+USE_PROFILE=1
+if [[ $APP_STORE == 1 && "$STORE_ID" != "com.chipcressman.Kept" ]]; then
+    USE_PROFILE=0
+fi
 if [[ $CONFIG == debug && "${KEPT_RELEASE:-0}" == 1 ]]; then
     echo "!!  A release can't be a debug build."
     exit 2
@@ -124,6 +146,9 @@ SWIFT_FLAGS=()
 if [[ "${KEPT_RELEASE:-0}" != 1 ]]; then
     SWIFT_FLAGS=(-Xswiftc -DKEPT_REVIEW_TOOLS)
 fi
+if [[ $APP_STORE == 1 ]]; then
+    SWIFT_FLAGS+=(-Xswiftc -DKEPT_APP_STORE)
+fi
 echo "==> swift build -c $CONFIG ${SWIFT_FLAGS[*]}"
 swift build -c "$CONFIG" "${SWIFT_FLAGS[@]}"
 
@@ -149,6 +174,7 @@ echo "==> Ensuring app icon"
 
 echo "==> Assembling $BUNDLE"
 rm -rf "$BUNDLE"
+mkdir -p "${BUNDLE:h}"
 mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
 cp "$APP_DIR/.build/$CONFIG/Kept" "$BUNDLE/Contents/MacOS/Kept"
 cp "$APP_DIR/Info.plist" "$BUNDLE/Contents/Info.plist"
@@ -162,6 +188,26 @@ if [[ "${KEPT_RELEASE:-0}" != 1 ]]; then
     fi
     /usr/libexec/PlistBuddy -c "Add :KeptDevelopmentBuild string $BUILT_FROM" \
         "$BUNDLE/Contents/Info.plist"
+fi
+if [[ $APP_STORE == 1 ]]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $STORE_ID" "$BUNDLE/Contents/Info.plist"
+    # The daily check, where SMAppService looks for it. The sandbox refuses
+    # a plist written to ~/Library/LaunchAgents.
+    mkdir -p "$BUNDLE/Contents/Library/LaunchAgents"
+    sed "s/@BUNDLE_ID@/$STORE_ID/g" "$APP_DIR/AppStore/staleness.plist" \
+        > "$BUNDLE/Contents/Library/LaunchAgents/$STORE_ID.daily-check.plist"
+    plutil -lint -s "$BUNDLE/Contents/Library/LaunchAgents/$STORE_ID.daily-check.plist"
+    # What App Store Connect asks every Mac app to declare. Kept's only
+    # encryption is the system's own (the keychain, SMB).
+    /usr/libexec/PlistBuddy -c "Add :LSApplicationCategoryType string public.app-category.utilities" \
+        -c "Add :ITSAppUsesNonExemptEncryption bool false" "$BUNDLE/Contents/Info.plist"
+    # Carries the direct download's state into the sandbox container on first
+    # launch. Only under the real identifier: with it in a test build, opening
+    # that build would move the installed Kept's export.db away from it.
+    if [[ "$STORE_ID" == "com.chipcressman.Kept" ]]; then
+        cp "$APP_DIR/AppStore/container-migration.plist" \
+            "$BUNDLE/Contents/Resources/container-migration.plist"
+    fi
 fi
 cp "$APP_DIR/.build/Kept.icns" "$BUNDLE/Contents/Resources/Kept.icns"
 ditto "$APP_DIR/.build/python-env" "$BUNDLE/Contents/Resources/python"
@@ -205,6 +251,14 @@ else
     echo "!!  TCC grants will need re-consent after every rebuild until you run make-cert.sh."
 fi
 
+# Identities from Apple carry a Team ID: Developer ID for the direct download,
+# Apple Distribution for the Mac App Store.
+TEAM_SIGNED=0
+case "$SIGN_ID" in
+    "Developer ID Application:"*|"Apple Distribution:"*|"3rd Party Mac Developer Application:"*)
+        TEAM_SIGNED=1 ;;
+esac
+
 # The keychain entitlement. A Developer ID app may only claim its application
 # identifier when a provisioning profile that grants it is embedded; claimed
 # without one, macOS refuses to launch the app. So the profile's own values are
@@ -214,9 +268,21 @@ PROFILE="${KEPT_PROVISIONING_PROFILE:-$APP_DIR/Kept.provisionprofile}"
 SIGN_TMP="$(mktemp -d -t kept-sign)"
 trap 'rm -rf "$SIGN_TMP"' EXIT
 APP_ENTITLEMENTS="$SIGN_TMP/app-entitlements.plist"
-cp "$APP_DIR/app-entitlements.plist" "$APP_ENTITLEMENTS"
+if [[ $APP_STORE == 1 ]]; then
+    # The sandboxed interpreter can't carry the library-validation exemption
+    # a certificate with no Team ID needs, so this flavor needs a real one.
+    if [[ "$SIGN_ID" == "-" || "$SIGN_ID" == "Kept Dev" ]]; then
+        echo "!!  The App Store flavor needs a Developer ID or Apple Distribution identity."
+        exit 1
+    fi
+    cp "$APP_DIR/app-store-entitlements.plist" "$APP_ENTITLEMENTS"
+else
+    cp "$APP_DIR/app-entitlements.plist" "$APP_ENTITLEMENTS"
+fi
 rm -f "$BUNDLE/Contents/embedded.provisionprofile"
-if [[ "$SIGN_ID" == "Developer ID Application:"* && -f "$PROFILE" ]]; then
+if [[ $USE_PROFILE == 0 ]]; then
+    echo "==> Keychain: login (test identifier $STORE_ID has no provisioning profile)"
+elif [[ $TEAM_SIGNED == 1 && -f "$PROFILE" ]]; then
     PROFILE_PLIST="$SIGN_TMP/profile.plist"
     security cms -D -i "$PROFILE" > "$PROFILE_PLIST"
     APP_ID="$(plutil -extract 'Entitlements.com\.apple\.application-identifier' raw -o - "$PROFILE_PLIST")"
@@ -243,7 +309,7 @@ elif [[ "${KEPT_REQUIRE_PROFILE:-0}" == 1 ]]; then
     echo "!!  No provisioning profile at $PROFILE. A release needs one: without it,"
     echo "!!  the key that seals the backup folder stays in the login keychain."
     exit 1
-elif [[ "$SIGN_ID" == "Developer ID Application:"* ]]; then
+elif [[ $TEAM_SIGNED == 1 ]]; then
     # Releases trust only the data-protection key, so a Developer ID build
     # without the profile seals the backup folder with a key the next release
     # ignores, and that release asks for the folder again. The profile went
@@ -321,7 +387,7 @@ find "$BUNDLE/Contents/Resources/python" -type f \
 # Developer ID signature gives every bundled library the interpreter's Team ID,
 # so a release drops the exemption and keeps library validation on throughout.
 PY_ENTITLEMENTS=(--entitlements "$APP_DIR/python-entitlements.plist")
-if [[ "$SIGN_ID" == "Developer ID Application:"* ]]; then
+if [[ $TEAM_SIGNED == 1 ]]; then
     PY_ENTITLEMENTS=()
 fi
 find "$BUNDLE/Contents/Resources/python/bin" -type f -perm +111 -print0 \
@@ -356,6 +422,25 @@ echo "${SMOKE%%$'\n'*}"
 # The smoke test runs the signed interpreter, so it is also the check that
 # running it leaves the seal intact.
 codesign --verify --deep --strict "$BUNDLE"
+
+# The App Sandbox, last. An interpreter signed to inherit a sandbox is killed
+# when anything but a sandboxed app starts it (measured 2026-11-18: SIGTRAP
+# from a shell), so the smoke test above had to run first. Only the Mach-O
+# programs in bin get the entitlements: they are what Kept starts, and the
+# libraries they load take the process's sandbox with them.
+if [[ $APP_STORE == 1 ]]; then
+    echo "==> App Sandbox: the bundled interpreter inherits Kept's"
+    for tool in "$BUNDLE/Contents/Resources/python/bin"/*(.x); do
+        if [[ "$(file -b "$tool")" == *Mach-O* ]]; then
+            codesign --force --options runtime "${TIMESTAMP[@]}" \
+                --entitlements "$APP_DIR/python-app-store-entitlements.plist" \
+                --sign "$SIGN_ID" "$tool"
+        fi
+    done
+    codesign --force --options runtime "${TIMESTAMP[@]}" \
+        --entitlements "$APP_ENTITLEMENTS" --sign "$SIGN_ID" "$BUNDLE"
+    codesign --verify --deep --strict "$BUNDLE"
+fi
 
 if [[ $INSTALL -eq 0 ]]; then
     echo "==> Built and signed $BUNDLE (not installed)"

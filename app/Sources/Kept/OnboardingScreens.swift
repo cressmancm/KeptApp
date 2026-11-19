@@ -78,7 +78,10 @@ struct WelcomeScreen: View {
             // Kept's one request outside the network is the daily update
             // check, said here because this line used to promise there were
             // none.
-            Text("Your photos never leave your Mac and your network. Kept checks GitHub for updates.")
+            // The App Store flavor has no update check, so it makes none.
+            Text(Distribution.isAppStore
+                ? "Your photos never leave your Mac and your network."
+                : "Your photos never leave your Mac and your network. Kept checks GitHub for updates.")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)

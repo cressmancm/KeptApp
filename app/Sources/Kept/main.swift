@@ -18,6 +18,16 @@ if Config.isTestHost {
 // quit. That decision has to happen ahead of SwiftUI, which is why this file
 // exists and `KeptApp` no longer carries @main.
 if CommandLine.arguments.contains("--staleness-check") {
+    // The App Store flavor, started by the job the direct download left
+    // behind: its own job runs the check, so this one does nothing, or the
+    // warning would be posted twice. launchd names the job that started a
+    // process in XPC_SERVICE_NAME.
+    if Distribution.isAppStore,
+        ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"]
+            == StalenessAgent.directDownloadLabel
+    {
+        exit(0)
+    }
     StalenessCheck.runAndExit()
 }
 
@@ -42,7 +52,10 @@ _ = AppSeal.runningRequirement
 // Opened straight from a download, macOS runs Kept from a temporary copy whose
 // path would go into the login item and the daily check. Move first, before
 // this copy claims anything or quits the installed one.
-if AppLocation.isTranslocated {
+//
+// Not the App Store flavor: the store installs it in Applications, and the
+// sandbox wouldn't let it move itself.
+if !Distribution.isAppStore, AppLocation.isTranslocated {
     MainActor.assumeIsolated { AppLocation.offerMoveAndExit() }
 }
 
@@ -51,6 +64,8 @@ SingleInstance.claim()
 
 // Kept's first identifier was com.chip.Kept. Carried over once, after any copy
 // still running under it has quit and before anything reads a preference.
-IdentityMigration.runIfNeeded()
+// The App Store flavor never ran under that identifier, and the sandbox
+// refuses the launchctl and tccutil the cleanup uses.
+if !Distribution.isAppStore { IdentityMigration.runIfNeeded() }
 
 KeptApp.main()

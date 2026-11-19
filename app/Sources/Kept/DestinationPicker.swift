@@ -30,7 +30,16 @@ enum DestinationPicker {
             return nil
         }
 
-        let picked = Destination.from(folder: url)
+        var picked = Destination.from(folder: url)
+        if Distribution.isSandboxed {
+            // Made from the panel's own URL, while its choice is what lets
+            // Kept in. Without it the next launch couldn't open the folder.
+            guard let bookmark = try? url.bookmarkData(options: .withSecurityScope) else {
+                notAllowedAlert(for: url.lastPathComponent).runModal()
+                return nil
+            }
+            picked.bookmark = bookmark
+        }
         if Destination.isUnsafeMirrorRoot(path: picked.path, resolvingLinks: true) {
             unsafeMirrorRootAlert(for: picked.displayName).runModal()
             return nil

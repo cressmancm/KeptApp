@@ -117,8 +117,7 @@ enum Config {
     /// Libraries can live elsewhere; when this file doesn't exist the probe
     /// is skipped and a real run surfaces any permission problem loudly.
     static let photosLibraryProbePath =
-        ("~/Pictures/Photos Library.photoslibrary/database/Photos.sqlite" as NSString)
-        .expandingTildeInPath
+        UserHome.expanding("~/Pictures/Photos Library.photoslibrary/database/Photos.sqlite")
 
     /// True inside Xcode's test host: the app, launched only so XCTest can
     /// load the tests into it (main.swift starts nothing of Kept's then).

@@ -125,6 +125,8 @@ swift test
 
 [CONTRIBUTING.md](CONTRIBUTING.md) covers the rest: where Kept keeps its files, how to try the parts that are hard to reach, and signing your own builds. [RELEASING.md](RELEASING.md) walks through making a notarized release.
 
+I'm also working on a Mac App Store version, built from the same source. It isn't out yet. CONTRIBUTING.md has a section on building and testing it.
+
 ## Built with
 
 - Swift 6, SwiftUI, and AppKit

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements for the Mac App Store flavor (KEPT_APP_STORE=1), which runs in
+  the App Sandbox. The direct download keeps app-entitlements.plist.
+
+  Each one was measured on 2026-11-18 (macOS 27.2.1) with a separate sandboxed
+  app signed the same way:
+
+  photos-library: the Photos permission. On its own it is NOT enough in the
+  sandbox: with Photos authorized, opening Photos.sqlite was still refused
+  ("Operation not permitted").
+
+  assets.pictures.read-only: the Pictures folder, read-only. With it and the
+  Photos permission, the library's files open by path, sqlite3 reads
+  Photos.sqlite, and the bundled osxphotos read 42,106 photos and exported 5.
+  A library outside Pictures isn't covered and has to be chosen in a panel.
+
+  files.user-selected.read-write and files.bookmarks.app-scope: the backup
+  folder, chosen in the folder panel and kept between launches as a
+  security-scoped bookmark.
+
+  network.client: reconnecting a network drive (NetFS).
+-->
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.app-sandbox</key>
+    <true/>
+    <key>com.apple.security.personal-information.photos-library</key>
+    <true/>
+    <key>com.apple.security.assets.pictures.read-only</key>
+    <true/>
+    <key>com.apple.security.files.user-selected.read-write</key>
+    <true/>
+    <key>com.apple.security.files.bookmarks.app-scope</key>
+    <true/>
+    <key>com.apple.security.network.client</key>
+    <true/>
+</dict>
+</plist>

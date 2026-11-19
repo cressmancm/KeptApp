@@ -455,6 +455,7 @@ private struct AdvancedSettings: View {
                 .font(.caption)
                 .foregroundStyle(.tertiary)
                 .textSelection(.enabled)
+                if !Distribution.isAppStore {
                 VStack(alignment: .leading, spacing: 2) {
                     Toggle("Check for updates", isOn: $controller.checkForUpdates)
                     Text("Once a day, Kept asks GitHub for the latest version.")
@@ -462,6 +463,7 @@ private struct AdvancedSettings: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: 330, alignment: .leading)
+                }
                 }
                 if let update = controller.displayAvailableUpdate {
                     HStack(spacing: 8) {
@@ -474,6 +476,8 @@ private struct AdvancedSettings: View {
             }
             .onAppear { controller.checkForUpdatesIfDue() }
 
+            // The App Store flavor has no Remove Kept: see beginUninstall.
+            if !Distribution.isAppStore {
             Divider()
 
             SettingsRow(label: "Uninstall:") {
@@ -485,6 +489,7 @@ private struct AdvancedSettings: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 330, alignment: .leading)
+            }
             }
         }
     }

@@ -38,6 +38,12 @@ struct Destination: Codable, Equatable, Sendable {
     /// recorded one.
     var folderID: UInt64?
 
+    /// The App Store flavor only: the security-scoped bookmark the folder
+    /// panel's choice made. The App Sandbox lets Kept into the backup folder
+    /// through it and nothing else, so it's saved, and sealed, with the rest
+    /// (DestinationAccess).
+    var bookmark: Data?
+
     var displayName: String { URL(filePath: path).lastPathComponent }
 
     /// The volume's SF Symbol, shared by Settings and the onboarding folder
@@ -272,7 +278,7 @@ extension Destination {
 
     private static func isUnsafeMirrorRoot(standardized path: String) -> Bool {
         let standardized = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let homeURL = FileManager.default.homeDirectoryForCurrentUser
+        let homeURL = UserHome.url
         let homes = Set([homeURL.standardizedFileURL.path, homeURL.resolvingSymlinksInPath().path]
             .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "/")) })
 
@@ -362,7 +368,7 @@ extension Destination {
     /// A folder inside one of them is the user's call; the root is everything
     /// they have stored there.
     private static func isCloudFolderRoot(_ components: [String]) -> Bool {
-        let library = FileManager.default.homeDirectoryForCurrentUser
+        let library = UserHome.url
             .appending(path: "Library").standardizedFileURL.pathComponents
         guard components.count > library.count,
             Array(components.prefix(library.count)) == library

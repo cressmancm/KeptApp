@@ -20,7 +20,7 @@ enum PhotosLibrary {
     /// permission doesn't cover (tested 2026-11-18). Without it the read is
     /// refused at once, with no prompt, and macOS posts "Data Access
     /// Blocked", so Kept reads it only when there's no library in Pictures.
-    static func systemLibraryPath(home: URL = FileManager.default.homeDirectoryForCurrentUser)
+    static func systemLibraryPath(home: URL = UserHome.url)
         -> String?
     {
         for file in recordFiles(home: home) {
@@ -36,7 +36,7 @@ enum PhotosLibrary {
 
     /// The files where macOS records the System Photo Library, newest macOS
     /// first.
-    static func recordFiles(home: URL = FileManager.default.homeDirectoryForCurrentUser)
+    static func recordFiles(home: URL = UserHome.url)
         -> [String]
     {
         [

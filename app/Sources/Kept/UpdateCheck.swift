@@ -10,8 +10,11 @@ import Foundation
 /// The request carries nothing about the user or the library: it's a plain
 /// GET of a public URL, on an ephemeral session with no cookies or cache.
 enum UpdateCheck {
+    // Not in the App Store flavor, which the store updates.
+    #if !KEPT_APP_STORE
     static let latestReleaseAPI =
         URL(string: "https://api.github.com/repos/cressmancm/KeptApp/releases/latest")!
+    #endif
 
     /// Once a day. A failed check tries again an hour later.
     static let interval: TimeInterval = 86_400
@@ -28,6 +31,7 @@ enum UpdateCheck {
         }
     }
 
+    #if !KEPT_APP_STORE
     /// The latest published release, or nil when GitHub couldn't be reached
     /// or answered with something that isn't one.
     static func fetchLatest() async -> Release? {
@@ -45,6 +49,7 @@ enum UpdateCheck {
         else { return nil }
         return release(fromJSON: data)
     }
+    #endif
 
     /// Reads `tag_name` from GitHub's answer. GitHub's "latest" already
     /// leaves out drafts and pre-releases.

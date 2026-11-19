@@ -68,6 +68,22 @@ flowchart TD
 | Keychain, `com.chipcressman.Kept.settings-seal` | The seal key: the data-protection keychain with a provisioning profile, the login keychain without |
 | `~/Library/LaunchAgents/com.chipcressman.Kept.staleness.plist` | The daily check |
 
+## The Mac App Store flavor
+
+`KEPT_APP_STORE=1 ./build.sh` builds Kept for the App Sandbox (`Distribution`). What changes:
+
+| Piece | Direct download | App Store flavor |
+|---|---|---|
+| Photos library | The Photos permission | The Photos permission and the sandbox's read-only Pictures access. The permission alone is refused there |
+| Backup folder | Its saved path | A security-scoped bookmark saved and sealed with the folder (`Destination.bookmark`), opened at launch and fresh for each backup once a share is mounted (`DestinationAccess`). Children get the folder from Kept |
+| Daily check | A plist Kept writes to `~/Library/LaunchAgents` | A plist sealed in the app (`AppStore/staleness.plist`), registered through `SMAppService`, under a label of its own |
+| Home folder | `homeDirectoryForCurrentUser` | That's the container, so the library and the folder checks use `UserHome`, and children get the container as `HOME` and `TMPDIR` |
+| State | `~/Library/Application Support/Kept`, `~/Library/Logs/Kept` | The same folders in the container. `AppStore/container-migration.plist` moves the direct download's there on first launch, in builds with the real identifier only |
+| Update check, Remove Kept, the move to Applications, `IdentityMigration` | Present | Left out. The GitHub request is compiled out (`#if KEPT_APP_STORE`); the rest never runs |
+| Bundled Python | Hardened runtime | Signed to inherit Kept's sandbox, which also means only a sandboxed app can start it |
+
+A Mac that ran the direct download keeps its LaunchAgent, which the sandbox can't remove. It starts the store's Kept every morning, and `main.swift` exits when `XPC_SERVICE_NAME` names that job.
+
 ## Tests
 
 `app/Tests/KeptTests` never touches real state: preferences go to scratch suites, files to temporary folders, keychain items to their own service name. The engine tests drive the reconnect with scripted commands and the export with small shell scripts standing in for osxphotos. `ExportArgumentsTests` runs Kept's real arguments through the bundled osxphotos; CI points it at the app it just built.

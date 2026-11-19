@@ -45,6 +45,24 @@ Or, from `app`, `make setup` then `make install`; `make` on its own lists the re
 - `KEPT_SIGN_IDENTITY="Name"` signs with that identity and never falls back; `KEPT_SIGN_IDENTITY=-` signs ad-hoc on purpose, as CI does.
 - `KEPT_ALLOW_NO_PROFILE=1` builds with a Developer ID but no provisioning profile, which `build.sh` otherwise refuses (see below).
 
+## The Mac App Store flavor
+
+Kept also builds for the Mac App Store, where it runs in the App Sandbox. It's the same source: `Distribution.isAppStore` picks the path at run time, so both flavors compile and are tested in every build.
+
+```bash
+cd app
+KEPT_APP_STORE=1 ./build.sh    # makes .build/app-store/Kept.app, and never installs it
+open .build/app-store/Kept.app
+```
+
+- **It has an identifier of its own,** `com.chipcressman.Kept.StoreTest`, so opening it doesn't quit the Kept you use or share its permissions, daily check, or keychain key. macOS asks for its permissions separately.
+- **It needs a certificate with a Team ID** (a Developer ID is fine). The sandboxed Python can't take the exemption a self-signed build needs.
+- **Its state is in its container:** `~/Library/Containers/com.chipcressman.Kept.StoreTest/Data/Library`, under `Application Support/Kept` and `Logs/Kept`.
+- **Quit it when you're done.** It schedules its own backups like any Kept, and setup turns on its login item and daily check. Turn both off in its Settings first.
+- **Never give a test build Kept's real identifier and open it** on a Mac that runs the direct download. With the real identifier, the build includes `container-migration.plist`, and the first launch moves that Mac's backup index into the sandbox container.
+
+What differs is in [ARCHITECTURE.md](ARCHITECTURE.md). The entitlements, and what was measured to choose them, are in `app/app-store-entitlements.plist` and `app/python-app-store-entitlements.plist`.
+
 ## Testing from the command line
 
 ```bash

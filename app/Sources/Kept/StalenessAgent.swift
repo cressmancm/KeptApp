@@ -1,4 +1,5 @@
 import Foundation
+import ServiceManagement
 
 /// The daily check's LaunchAgent: installing it, removing it, and noticing
 /// when launchd isn't running it.
@@ -14,7 +15,14 @@ import Foundation
 /// contributor's build can still be self-signed, and a plain agent runs under
 /// either signature (verified: `last exit code = 0`).
 enum StalenessAgent {
-    static let label = "com.chipcressman.Kept.staleness"
+    static let label =
+        "\(Distribution.identifier).\(Distribution.isAppStore ? "daily-check" : "staleness")"
+
+    /// The direct download's label. On a Mac that ran it before the App
+    /// Store flavor, its plist is still in ~/Library/LaunchAgents and still
+    /// loaded, and the sandbox can't remove either. It names the same path,
+    /// so every morning it starts the store's Kept too (main.swift).
+    static let directDownloadLabel = "com.chipcressman.Kept.staleness"
 
     static var plistURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -28,6 +36,7 @@ enum StalenessAgent {
     /// failed to install is worse than none, because the checkbox would claim
     /// protection that isn't there.
     static func apply(enabled: Bool, defaults: UserDefaults = .standard) async -> String? {
+        if Distribution.isAppStore { return await applyBundled(enabled: enabled, defaults: defaults) }
         let target = "gui/\(getuid())/\(label)"
         // Always bootout first: bootstrap fails outright if the label is
         // already loaded, so this is what makes reinstalls idempotent.
@@ -60,6 +69,36 @@ enum StalenessAgent {
         // The first time only. Kept bootstraps the agent at every launch, and
         // restamping each time would push "hasn't run yet" back forever on a
         // Mac that starts Kept daily.
+        if defaults.object(forKey: Preferences.stalenessAgentInstalledAt) == nil {
+            defaults.set(Date.now, forKey: Preferences.stalenessAgentInstalledAt)
+        }
+        return nil
+    }
+
+    /// The App Store flavor's daily check: the same job, from a plist sealed
+    /// in the app (Contents/Library/LaunchAgents, put there by build.sh) and
+    /// registered through `SMAppService`. The sandbox refuses a file in
+    /// ~/Library/LaunchAgents, and this flavor is always signed with a Team
+    /// ID, which is what `SMAppService` needed and a self-signed build lacked.
+    /// Measured 2026-11-18 from a sandboxed app: registered, `.enabled`, and
+    /// launchd ran it with `last exit code = 0`.
+    private static func applyBundled(enabled: Bool, defaults: UserDefaults) async -> String? {
+        let agent = SMAppService.agent(plistName: "\(label).plist")
+        guard enabled else {
+            try? await agent.unregister()
+            defaults.removeObject(forKey: Preferences.stalenessAgentInstalledAt)
+            return nil
+        }
+        if agent.status != .enabled {
+            do {
+                try agent.register()
+            } catch {
+                return error.localizedDescription
+            }
+        }
+        if agent.status == .requiresApproval {
+            return "Turn on Kept in System Settings → General → Login Items & Extensions."
+        }
         if defaults.object(forKey: Preferences.stalenessAgentInstalledAt) == nil {
             defaults.set(Date.now, forKey: Preferences.stalenessAgentInstalledAt)
         }

@@ -94,7 +94,7 @@ actor BackupEngine {
         workingDirectory: URL = Config.appSupportDir,
         appBundle: URL = Bundle.main.bundleURL,
         systemLibrary: @escaping @Sendable () -> String? = { PhotosLibrary.systemLibraryPath() },
-        picturesLibrary: String = (Config.defaultPhotosLibrary as NSString).expandingTildeInPath,
+        picturesLibrary: String = UserHome.expanding(Config.defaultPhotosLibrary),
         exportDatabase: String = Config.exportDBURL.path,
         helper: URL? = Bundle.main.executableURL,
         appSeal: @escaping @Sendable (URL) -> Bool? = { AppSeal.isIntact($0) },
@@ -452,6 +452,19 @@ actor BackupEngine {
         if dest.isNetwork {
             try await ensureMount(dest, runLog)
         }
+        // The App Sandbox: the folder opens through its bookmark, fresh for
+        // each backup, and only once a share is mounted. On the lane, since
+        // resolving it reads the disk.
+        let access = await volumeLane.run(timeout: timing.volumeCall) {
+            DestinationAccess.open(dest, fresh: true)
+        }
+        guard case .finished(let refused) = access else { throw notResponding(dest, runLog) }
+        if let refused {
+            runLog.log("Couldn't open the backup folder's bookmark: \(refused)")
+            throw BackupError(
+                "Kept needs you to choose “\(dest.displayName)” again in Settings.",
+                kind: .setupFailed)
+        }
         // On a share too, once it's mounted: a folder renamed or moved on the
         // NAS used to surface as "Couldn't check free space".
         let check = await volumeLane.run(timeout: timing.volumeCall) {
@@ -722,9 +735,14 @@ actor BackupEngine {
         FileManager.default.fileExists(atPath: picturesLibrary) ? picturesLibrary : systemLibrary()
     }
 
+    /// The App Store flavor's ends differently: Full Disk Access doesn't lift
+    /// the App Sandbox, so there's no switch that would let it find a library
+    /// somewhere else.
     static let noLibraryInPictures = BackupError(
         "Kept backs up the Photos library in your Pictures folder, and there isn't one there. "
-            + "If yours is somewhere else, turn on Full Disk Access for Kept so it can find it.",
+            + (Distribution.isAppStore
+                ? "Kept can only back up a library in Pictures."
+                : "If yours is somewhere else, turn on Full Disk Access for Kept so it can find it."),
         kind: .setupFailed)
 
     /// The library, checked against the backup before anything in the backup
