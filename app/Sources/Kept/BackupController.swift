@@ -16,7 +16,7 @@ import UserNotifications
 final class BackupController {
     /// The macOS log (Console, or `log show`), for the few events that happen
     /// outside a backup and so have no run log to go in.
-    private static let systemLog = Logger(subsystem: "com.chipcressman.Kept", category: "app")
+    private static let systemLog = Logger(subsystem: Distribution.identifier, category: "app")
 
     enum Status: Equatable {
         case needsDestination
