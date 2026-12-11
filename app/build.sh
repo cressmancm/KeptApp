@@ -152,6 +152,17 @@ rm -rf "$BUNDLE"
 mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
 cp "$APP_DIR/.build/$CONFIG/Kept" "$BUNDLE/Contents/MacOS/Kept"
 cp "$APP_DIR/Info.plist" "$BUNDLE/Contents/Info.plist"
+# Settings → Advanced says which build this is. Every build that isn't a
+# release is marked a development build, with the commit it was made from and
+# a "+" when the app's files had changes that commit doesn't have.
+if [[ "${KEPT_RELEASE:-0}" != 1 ]]; then
+    BUILT_FROM="$(git -C "$APP_DIR" rev-parse --short HEAD 2>/dev/null || true)"
+    if [[ -n "$BUILT_FROM" && -n "$(git -C "$APP_DIR" status --porcelain -- . 2>/dev/null)" ]]; then
+        BUILT_FROM+="+"
+    fi
+    /usr/libexec/PlistBuddy -c "Add :KeptDevelopmentBuild string $BUILT_FROM" \
+        "$BUNDLE/Contents/Info.plist"
+fi
 cp "$APP_DIR/.build/Kept.icns" "$BUNDLE/Contents/Resources/Kept.icns"
 ditto "$APP_DIR/.build/python-env" "$BUNDLE/Contents/Resources/python"
 # Kept's launcher for osxphotos: the export never follows a link in the

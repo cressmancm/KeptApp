@@ -447,9 +447,14 @@ private struct AdvancedSettings: View {
             Divider()
 
             SettingsRow(label: "Version:") {
-                Text(versionLine)
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Config.versionLines, id: \.self) { line in
+                        Text(line)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .textSelection(.enabled)
                 VStack(alignment: .leading, spacing: 2) {
                     Toggle("Check for updates", isOn: $controller.checkForUpdates)
                     Text("Once a day, Kept asks GitHub for the latest version.")
@@ -528,13 +533,6 @@ private struct AdvancedSettings: View {
         return "Kept can read your library"
     }
 
-    private var versionLine: String {
-        var text = "Kept \(Config.appVersion)"
-        if let osxphotos = Config.osxphotosVersion {
-            text += " · osxphotos \(osxphotos)"
-        }
-        return text
-    }
 }
 
 #if KEPT_REVIEW_TOOLS

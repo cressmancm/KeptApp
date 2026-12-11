@@ -22,6 +22,52 @@ enum Config {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
     }
 
+    /// "7", the build number, from the bundle.
+    static var appBuild: String? {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+    }
+
+    /// The commit a development build was made from, "9114b74", with a "+"
+    /// after it when the working tree had changes of its own. build.sh writes
+    /// it into every bundle that isn't a release, so nil means a release.
+    static var developmentBuild: String? {
+        Bundle.main.object(forInfoDictionaryKey: "KeptDevelopmentBuild") as? String
+    }
+
+    /// What Settings → Advanced shows beside "Version:", a line each: which
+    /// Kept this is and where it came from, whether it's a development build,
+    /// and the osxphotos inside it.
+    static var versionLines: [String] {
+        #if KEPT_APP_STORE
+        let isAppStore = true
+        #else
+        let isAppStore = false
+        #endif
+        return versionLines(
+            version: appVersion, build: appBuild, isAppStore: isAppStore,
+            developmentBuild: developmentBuild, osxphotos: osxphotosVersion)
+    }
+
+    static func versionLines(
+        version: String, build: String?, isAppStore: Bool,
+        developmentBuild: String?, osxphotos: String?
+    ) -> [String] {
+        var kept = "Kept \(version)"
+        if let build { kept += " (\(build))" }
+        kept += isAppStore ? ", Mac App Store" : ", direct download"
+        var lines = [kept]
+        if let developmentBuild {
+            let changed = developmentBuild.hasSuffix("+")
+            let commit = changed ? String(developmentBuild.dropLast()) : developmentBuild
+            var line = "Development build"
+            if !commit.isEmpty { line += " from \(commit)" }
+            if changed { line += ", with uncommitted changes" }
+            lines.append(line)
+        }
+        if let osxphotos { lines.append("osxphotos \(osxphotos)") }
+        return lines
+    }
+
     /// Version of the bundled osxphotos, read from the wheel's dist-info
     /// directory name rather than by running the interpreter, which would cost
     /// a second or more every time Settings opens.
