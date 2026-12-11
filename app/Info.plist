@@ -27,7 +27,7 @@
     <key>CFBundleShortVersionString</key>
     <string>1.5</string>
     <key>CFBundleVersion</key>
-    <string>6</string>
+    <string>7</string>
     <!-- macOS 26 and later, Apple silicon only. macOS 26 still runs on Intel
          Macs, but the bundled Python is arm64, so build.sh refuses any other
          architecture and Intel Macs can't run Kept. -->
