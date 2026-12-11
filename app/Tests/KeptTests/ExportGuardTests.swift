@@ -247,6 +247,192 @@ final class ExportGuardTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: count, encoding: .utf8), "x\n")
     }
 
+    /// osxphotos takes each file's size and date from its folder's listing,
+    /// which on a Mac cost a request per file (2026-12-08). The launcher
+    /// reads the folder in one request. What it reports has to be what the
+    /// share reports file by file, or --update copies photos again.
+    func testAFolderReadInOneRequestSaysWhatEachFileDoes() async throws {
+        let output = try await python("""
+            import stat
+            folder = os.path.join(root, "2026", "12", "08")
+            os.makedirs(os.path.join(folder, "Folder"))
+            os.makedirs(outside, exist_ok=True)
+            for number in range(3000):
+                with open(os.path.join(folder, f"IMG_{number:04}.HEIC"), "wb") as file:
+                    file.write(b"x" * (number % 7))
+            os.utime(os.path.join(folder, "IMG_0001.HEIC"), ns=(1_100_000_000_123_456_789,) * 2)
+            os.utime(os.path.join(folder, "IMG_0002.HEIC"), (-86400.5, -86400.5))
+            with open(os.path.join(folder, "Señor café.jpg.xmp"), "w") as file:
+                file.write("sidecar")
+            os.symlink(os.path.join(folder, "IMG_0001.HEIC"), os.path.join(folder, "link to file"))
+            os.symlink(outside, os.path.join(folder, "link to folder"))
+            os.symlink("nowhere", os.path.join(folder, "broken link"))
+            def described(entry, status):
+                kind = stat.S_IFMT(status.st_mode)
+                return (kind, status.st_size if kind == stat.S_IFREG else 0, int(status.st_mtime),
+                        status.st_mtime_ns, entry.is_dir(), entry.is_file(), entry.is_symlink(),
+                        entry.is_dir(follow_symlinks=False), entry.is_file(follow_symlinks=False),
+                        entry.path)
+            listing = guard._scandir(folder)
+            print("in one request", isinstance(listing, guard._Listing))
+            with listing:
+                ours = {entry.name: described(entry, entry.stat(follow_symlinks=False))
+                        for entry in listing}
+            with os.scandir(folder) as listing:
+                theirs = {entry.name: described(entry, entry.stat(follow_symlinks=False))
+                          for entry in listing}
+            print("entries", len(ours), "same", ours == theirs)
+            print("elsewhere", type(guard._scandir(outside)).__name__)
+            from osxphotos.stat_cache import DirectoryStatCache
+            from osxphotos.fileutil import FileUtilMacOS
+            cache = DirectoryStatCache()
+            name = os.path.join(folder, "IMG_0001.HEIC")
+            asked = []
+            list_folder = guard._list_folder
+            def counted(folder):
+                asked.append(folder)
+                return list_folder(folder)
+            guard._list_folder = counted
+            cache.exists(name)
+            print("osxphotos reads it that way", asked == [folder])
+            print("signature", cache.file_sig(name) == FileUtilMacOS.file_sig(name),
+                  cache.file_sig(name)[1:])
+            print("missing", cache.stat(os.path.join(folder, "IMG_9999.HEIC")))
+            """)
+        XCTAssertEqual(output.split(separator: "\n").map(String.init), [
+            "in one request True",
+            "entries 3005 same True",
+            "elsewhere ScandirIterator",
+            "osxphotos reads it that way True",
+            "signature True (1, 1100000000)",
+            "missing None",
+        ])
+    }
+
+    /// A share that can't list a folder in one request is read the way it
+    /// was before.
+    func testAFolderThatCantBeReadInOneRequestIsReadTheOldWay() async throws {
+        let output = try await python("""
+            os.makedirs(os.path.join(root, "2026"))
+            with open(os.path.join(root, "2026", "IMG_1.jpg"), "w") as file:
+                file.write("photo")
+            def unsupported(folder):
+                raise OSError(45, "Operation not supported")
+            guard._list_folder = unsupported
+            with guard._scandir(os.path.join(root, "2026")) as listing:
+                print(type(listing).__name__, [entry.name for entry in listing])
+            print(sorted(folder[len(root):] for folder, _, _ in guard._walk(root)))
+            """)
+        XCTAssertEqual(output.split(separator: "\n").map(String.init), [
+            "ScandirIterator ['IMG_1.jpg']",
+            "['', '/2026']",
+        ])
+    }
+
+    /// The cleanup read the backup folder twice, the second time with a
+    /// request per file (2026-12-07: 6.5 and 13 minutes). It now reads it
+    /// once. The files it keeps and the files it acts on have to be the ones
+    /// osxphotos' own code picks.
+    func testTheCleanupReadsTheBackupFolderOnceAndPicksTheSameFiles() async throws {
+        let output = try await python("""
+            import importlib, pathlib
+            export = importlib.import_module("osxphotos.cli.export")
+            os.makedirs(outside, exist_ok=True)
+            with open(os.path.join(outside, "taxes.pdf"), "w") as file:
+                file.write("secret")
+            for name in ("2025/01/02/IMG_1.jpg", "2025/01/02/IMG_1.jpg.xmp", "2025/01/02/Gone.jpg",
+                         "2025/01/02/Gone.jpg.xmp", "2025/01/02/.DS_Store", "2026/Señor.heic",
+                         "Removed from Photos/2024/Old.jpg", ".hidden/inside.jpg", "@eaDir/thumb.jpg",
+                         "note.keep"):
+                os.makedirs(os.path.dirname(os.path.join(root, name)), exist_ok=True)
+                with open(os.path.join(root, name), "w") as file:
+                    file.write("x")
+            os.makedirs(os.path.join(root, "2025", "empty"))
+            os.symlink(outside, os.path.join(root, "2025", "linked folder"))
+            os.symlink(os.path.join(outside, "taxes.pdf"), os.path.join(root, "2025", "linked file"))
+            os.symlink("nowhere", os.path.join(root, "2025", "broken link"))
+            with open(os.path.join(root, ".osxphotos_keep"), "w") as file:
+                file.write("/Removed from Photos\\n@eaDir\\n.*\\n")
+            exported = [os.path.join(root, name) for name in
+                        ("2025/01/02/IMG_1.jpg", "2025/01/02/IMG_1.jpg.xmp", "2026/SEÑOR.heic")]
+
+            # What osxphotos' own code picks: its two loops, as written.
+            reads = []
+            list_folder = guard._list_folder
+            def counted(folder):
+                reads.append(folder)
+                return list_folder(folder)
+            guard._list_folder = counted
+            def theirs():
+                files, folders = [], []
+                matcher = export.osxphotos.gitignorefile.parse_pattern_list(
+                    ["/Removed from Photos", "@eaDir", ".*", "*.keep"], pathlib.Path(root))
+                for folder, names, others in os.walk(root):
+                    folders += [os.path.join(folder, n) for n in names
+                                if matcher(pathlib.Path(folder, n), is_dir=True)]
+                    files += [os.path.join(folder, n) for n in others
+                              if matcher(pathlib.Path(folder, n), is_dir=False)]
+                keepers = {export.normalize_fs_path(str(name).lower()) for name in exported + files}
+                acted = [str(f) for f in pathlib.Path(root).rglob("*")
+                         if f.is_file() and export.normalize_fs_path(str(f).lower()) not in keepers
+                         and not f.name.startswith(".")]
+                return sorted(files), sorted(folders), sorted(acted)
+            expected = theirs()
+
+            ran = []
+            class Index:
+                def get_uuid_for_file(self, name):
+                    ran.append(str(name))
+                    return None
+            del reads[:]
+            files, folders = export.collect_files_to_keep(["*.keep"], root)
+            first = len(reads)
+            export.run_cleanup_command(
+                cleanup_command=("true",), dest_path=root, exportdb=Index(),
+                files_to_keep=exported + files, dry_run=False, exiftool_path=None,
+                on_error=None, verbose=lambda *_, **__: None)
+            print("kept the same", (sorted(files), sorted(folders)) == expected[:2])
+            print("acted on the same", sorted(ran) == expected[2])
+            for name in sorted(ran):
+                print(name[len(root):])
+            print("folders listed", first, "and again", len(reads) - first)
+            print("left as they were", export.os is os, export.pathlib is pathlib)
+            print(open(os.path.join(outside, "taxes.pdf")).read(), sorted(os.listdir(outside)))
+            """)
+        XCTAssertEqual(output.split(separator: "\n").map(String.init), [
+            ProgressParser.cleanupStarted,
+            "kept the same True",
+            "acted on the same True",
+            "/2025/01/02/Gone.jpg",
+            "/2025/01/02/Gone.jpg.xmp",
+            "/2025/linked file",
+            "folders listed 10 and again 0",
+            "left as they were True True",
+            "secret ['taxes.pdf']",
+        ])
+    }
+
+    /// osxphotos writes a sidecar again when its date isn't the one recorded
+    /// as it was written. On a NAS the date read 30 to 60 seconds later by
+    /// the next night, so the same 1,490 sidecars were written every night
+    /// (2026-12-08). The launcher sets the date, in whole seconds.
+    func testASidecarKeepsTheDateItWasWrittenWith() async throws {
+        let output = try await python("""
+            os.makedirs(os.path.join(root, "2026"))
+            os.makedirs(outside, exist_ok=True)
+            name = os.path.join(root, "2026", "IMG_1.jpg.xmp")
+            before = int(time.time())
+            sidecars.SidecarWriter._write_sidecar(None, name, "<xmp/>")
+            written = os.stat(name)
+            print(open(name).read(), written.st_mtime_ns % 1_000_000_000,
+                  before <= written.st_mtime <= time.time())
+            elsewhere = os.path.join(outside, "IMG_1.jpg.xmp")
+            sidecars.SidecarWriter._write_sidecar(None, elsewhere, "<xmp/>")
+            print(open(elsewhere).read())
+            """)
+        XCTAssertEqual(output.split(separator: "\n").map(String.init), ["<xmp/> 0 True", "<xmp/>"])
+    }
+
     /// osxphotos reads the whole backup folder after the last photo and
     /// prints nothing until it finds a file to move, which the stall watchdog
     /// took for a hang (2026-10-28). The launcher says how far it has got,

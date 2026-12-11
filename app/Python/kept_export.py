@@ -39,12 +39,15 @@ originals, reading them the same way (spot_check).
 """
 
 import builtins
+import ctypes
 import errno
 import fcntl
 import os
+import pathlib
 import runpy
 import shutil
 import stat
+import struct
 import sys
 import threading
 import time
@@ -366,6 +369,31 @@ def _open(file, mode="r", *args, **kwargs):
         raise
 
 
+def _write_sidecar(original):
+    def write(self, filename, sidecar_str):
+        original(self, filename, sidecar_str)
+        names = _inside(filename)
+        if not names:
+            return
+        # The sidecar's date is set, as a copy's is (_copy). osxphotos records
+        # the sidecar's size and date the moment this returns and writes the
+        # sidecar again when the date no longer matches. Left to the share,
+        # the date read 30 to 60 seconds later by the next night, so every
+        # sidecar written since was written again each night (measured
+        # 2026-12-08: the same 1,490 of them). Whole seconds, which every
+        # share keeps.
+        descriptor = _open_in(names, os.O_RDONLY)
+        try:
+            with _Ours():
+                fcntl.fcntl(descriptor, fcntl.F_NOCACHE, 1)
+                now = int(time.time()) * 1_000_000_000
+                os.utime(descriptor, ns=(now, now))
+        finally:
+            os.close(descriptor)
+
+    return write
+
+
 # MARK: - Everything else
 
 
@@ -415,9 +443,9 @@ class _Cleanup:
 
 
 def _reading(path):
-    """Each folder osxphotos opens to list, while it cleans up. The cleanup
-    reads the whole backup folder twice, which takes as long as twenty
-    minutes on a NAS, and prints nothing until it finds a file to move. The
+    """Each folder read while osxphotos cleans up. The cleanup reads the
+    whole backup folder, which takes minutes on a NAS (twenty, when it read
+    it twice), and prints nothing until it finds a file to move. The
     stall watchdog can't tell that from a hang (2026-10-28). Printed only as
     the reading moves on, so a folder that never answers still goes quiet."""
     cleanup = _cleanup
@@ -436,15 +464,333 @@ def _reading(path):
           flush=True)
 
 
-def _cleaning(original):
-    """Wraps one of osxphotos' two readings of the backup folder."""
+# MARK: - Reading a folder in one request
+
+# osxphotos lists each folder of the backup once and takes every file's size
+# and date from the listing, to spare a share a request per file. On a Mac
+# Python's listing doesn't carry them, so there was a request per file after
+# all: 125,004 of them, about ten minutes of a night when nothing had changed
+# (measured 2026-12-08). macOS can return a folder's names, kinds, sizes, and
+# dates together (getattrlistbulk), which is what Finder does. A year of this
+# Mac's backup read that way in 12.7 seconds, against 35.4.
+
+_ATTR_CMN_NAME = 0x00000001
+_ATTR_CMN_OBJTYPE = 0x00000008
+_ATTR_CMN_MODTIME = 0x00000400
+_ATTR_CMN_ERROR = 0x20000000
+_ATTR_CMN_RETURNED_ATTRS = 0x80000000
+_ATTR_FILE_DATALENGTH = 0x00000200
+_VREG, _VDIR, _VLNK = 1, 2, 5
+# struct attrlist: what to return for each entry.
+_WANTED = struct.pack(
+    "<HH5I", 5, 0,
+    _ATTR_CMN_RETURNED_ATTRS | _ATTR_CMN_ERROR | _ATTR_CMN_NAME | _ATTR_CMN_OBJTYPE
+    | _ATTR_CMN_MODTIME,
+    0, 0, _ATTR_FILE_DATALENGTH, 0)
+_BULK_BUFFER = 256 * 1024
+
+_libc = None
+
+
+def _getattrlistbulk():
+    global _libc
+    if _libc is None:
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.getattrlistbulk.argtypes = [
+            ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint64]
+        libc.getattrlistbulk.restype = ctypes.c_int
+        _libc = libc
+    return _libc.getattrlistbulk
+
+
+class _Entry:
+    """One name in a folder, as os.scandir's entries are, with what the
+    folder's listing said of it. What the listing didn't say is asked for by
+    path, as os.scandir's entries do."""
+
+    __slots__ = ("name", "path", "_kind", "_size", "_seconds", "_nanoseconds")
+
+    def __init__(self, folder, name, kind, size, modified):
+        self.name = name
+        self.path = os.path.join(folder, name)
+        self._kind = kind
+        self._size = size
+        self._seconds, self._nanoseconds = modified if modified else (None, None)
+
+    def is_symlink(self):
+        if self._kind is None:
+            return os.path.islink(self.path)
+        return self._kind == _VLNK
+
+    def is_dir(self, *, follow_symlinks=True):
+        if self._kind == _VDIR:
+            return True
+        if self._kind is None or (self._kind == _VLNK and follow_symlinks):
+            try:
+                return stat.S_ISDIR(os.stat(self.path, follow_symlinks=follow_symlinks).st_mode)
+            except FileNotFoundError:
+                return False
+        return False
+
+    def is_file(self, *, follow_symlinks=True):
+        if self._kind == _VREG:
+            return True
+        if self._kind is None or (self._kind == _VLNK and follow_symlinks):
+            try:
+                return stat.S_ISREG(os.stat(self.path, follow_symlinks=follow_symlinks).st_mode)
+            except FileNotFoundError:
+                return False
+        return False
+
+    def stat(self, *, follow_symlinks=True):
+        if self._seconds is None:
+            return os.stat(self.path, follow_symlinks=follow_symlinks)
+        if self._kind == _VREG and self._size is not None:
+            mode, size = stat.S_IFREG | 0o600, self._size
+        elif self._kind == _VDIR:
+            mode, size = stat.S_IFDIR | 0o700, 0
+        else:
+            return os.stat(self.path, follow_symlinks=follow_symlinks)
+        seconds, nanoseconds = self._seconds, self._nanoseconds
+        # As os.stat fills them in: whole seconds, then as floats, then as
+        # nanoseconds. Only the kind, size, and modification date are from
+        # the share; nothing in osxphotos reads the rest from a listing.
+        moment = seconds + nanoseconds * 1e-9
+        exact = seconds * 1_000_000_000 + nanoseconds
+        return os.stat_result((mode, 0, 0, 1, 0, 0, size, seconds, seconds, seconds,
+                               moment, moment, moment, exact, exact, exact))
+
+    def __fspath__(self):
+        return self.path
+
+
+def _list_folder(folder):
+    """Every entry of `folder`, from as few requests as they fit in. Raises
+    when the share can't answer this way, or answers with something
+    unexpected; the caller then lists the folder the old way."""
+    bulk = _getattrlistbulk()
+    buffer = ctypes.create_string_buffer(_BULK_BUFFER)
+    entries = []
+    with _Ours():
+        descriptor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        while True:
+            count = bulk(descriptor, _WANTED, buffer, _BULK_BUFFER, 0)
+            if count < 0:
+                error = ctypes.get_errno()
+                raise OSError(error, os.strerror(error), folder)
+            if count == 0:
+                return entries
+            data = buffer.raw
+            offset = 0
+            for _ in range(count):
+                (length,) = struct.unpack_from("<I", data, offset)
+                common, _, _, of_file, _ = struct.unpack_from("<5I", data, offset + 4)
+                field = offset + 24
+                failed = 0
+                if common & _ATTR_CMN_ERROR:
+                    (failed,) = struct.unpack_from("<I", data, field)
+                    field += 4
+                if not common & _ATTR_CMN_NAME or length < 24 or offset + length > len(data):
+                    raise ValueError("a folder entry without a name")
+                name_offset, name_length = struct.unpack_from("<iI", data, field)
+                name = os.fsdecode(data[field + name_offset: field + name_offset + name_length - 1])
+                field += 8
+                kind = size = modified = None
+                if common & _ATTR_CMN_OBJTYPE:
+                    (kind,) = struct.unpack_from("<I", data, field)
+                    field += 4
+                if common & _ATTR_CMN_MODTIME:
+                    modified = struct.unpack_from("<qq", data, field)
+                    field += 16
+                if of_file & _ATTR_FILE_DATALENGTH:
+                    (size,) = struct.unpack_from("<q", data, field)
+                if failed:
+                    kind = size = modified = None
+                if not name or "/" in name:
+                    raise ValueError("a folder entry with an unusable name")
+                entries.append(_Entry(folder, name, kind, size, modified))
+                offset += length
+    finally:
+        os.close(descriptor)
+
+
+class _Listing:
+    """What os.scandir returns, for a folder already read."""
+
+    def __init__(self, entries):
+        self._entries = entries
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def __iter__(self):
+        return iter(self._entries)
+
+    def close(self):
+        pass
+
+
+def _scandir(path="."):
+    """os.scandir, for osxphotos' reading of the backup folder. Anywhere
+    else, and whenever a folder can't be read in one request, it is
+    os.scandir."""
+    try:
+        names = _inside(path)
+    except OSError:
+        names = None
+    if names is None:
+        return os.scandir(path)
+    folder = os.fsdecode(os.fspath(path))
+    try:
+        entries = _list_folder(folder)
+    except (OSError, ValueError, struct.error, UnicodeError, AttributeError):
+        return os.scandir(path)
+    _reading(folder)
+    return _Listing(entries)
+
+
+class _Shim:
+    """A module with some of its names replaced, for one osxphotos module to
+    see in place of the real one."""
+
+    def __init__(self, module, **replaced):
+        self._module = module
+        self.__dict__.update(replaced)
+
+    def __getattr__(self, name):
+        return getattr(self._module, name)
+
+
+# MARK: - Reading the backup folder once for the cleanup
+
+# The cleanup read the whole backup folder twice: once for the files the keep
+# rules name (collect_files_to_keep), then again for the files to move
+# (run_cleanup_command), that time with a request per file to ask whether it
+# is a file. About twenty minutes of every night on this Mac's NAS (measured
+# 2026-12-07: 6.5 and 13). Now the first reading is kept for the second, and
+# only a file that is about to be moved is asked about.
+
+# (the folder walked, [(folder, [names in it that aren't folders])]) from the
+# last complete walk of the backup folder.
+_walked = None
+
+
+def _walk(top, topdown=True, onerror=None, followlinks=False):
+    """os.walk from the top down, from one request per folder."""
+    try:
+        names = _inside(top)
+    except OSError:
+        names = None
+    if names is None or not topdown or onerror is not None or followlinks:
+        yield from os.walk(top, topdown, onerror, followlinks)
+        return
+    global _walked
+    top = os.fsdecode(os.fspath(top))
+    seen = []
+    pending = [top]
+    while pending:
+        folder = pending.pop()
+        try:
+            with _scandir(folder) as listing:
+                entries = list(listing)
+        except OSError:
+            continue
+        folders, others, links = [], [], set()
+        for entry in entries:
+            try:
+                is_folder = entry.is_dir()
+            except OSError:
+                is_folder = False
+            if is_folder:
+                folders.append(entry.name)
+                if entry.is_symlink():
+                    links.add(entry.name)
+            else:
+                others.append(entry.name)
+        seen.append((folder, list(others)))
+        yield folder, folders, others
+        # As os.walk: the caller may have pruned `folders`, and a link to a
+        # folder is named but not entered.
+        for name in reversed(folders):
+            if name not in links:
+                pending.append(os.path.join(folder, name))
+    if not names:
+        _walked = (top, seen)
+
+
+def _candidates(top, keepers, normalize):
+    """Each path in the backup folder that run_cleanup_command would act on
+    if it is a file: not a folder, not kept, and not a dot file. The same
+    tests it makes itself, on what the walk already knows."""
+    top = os.fsdecode(os.fspath(top))
+    if _walked is None or _walked[0] != top:
+        for _ in _walk(top):
+            pass
+    seen = _walked[1] if _walked is not None and _walked[0] == top else []
+    for folder, names in seen:
+        for name in names:
+            if name.startswith("."):
+                continue
+            path = pathlib.Path(folder, name)
+            if normalize(str(path).lower()) not in keepers:
+                yield path
+
+
+def _started_cleaning():
+    global _cleanup
+    if _cleanup is None:
+        print(CLEANUP_STARTED, flush=True)
+        _cleanup = _Cleanup()
+
+
+def _collecting(original, export):
+    """Wraps collect_files_to_keep, osxphotos' first reading of the backup
+    folder: its os.walk is _walk."""
+
+    def collect(*args, **kwargs):
+        _started_cleaning()
+        export.os = _Shim(os, walk=_walk)
+        try:
+            return original(*args, **kwargs)
+        finally:
+            export.os = os
+
+    return collect
+
+
+def _cleaning(original, export):
+    """Wraps run_cleanup_command, osxphotos' second reading of the backup
+    folder. It goes through every path below the backup folder and acts on
+    each that is a file, isn't kept, and isn't a dot file. Here it is handed
+    only the paths that aren't kept and aren't dot files, from the walk
+    already made, and asks the share about those alone."""
 
     def clean(*args, **kwargs):
-        global _cleanup
-        if _cleanup is None:
-            print(CLEANUP_STARTED, flush=True)
-            _cleanup = _Cleanup()
-        return original(*args, **kwargs)
+        _started_cleaning()
+        top = kwargs.get("dest_path")
+        kept = kwargs.get("files_to_keep")
+        if top is None or kept is None:
+            # Not called as osxphotos 0.77 calls it. Left as it is.
+            return original(*args, **kwargs)
+        normalize = export.normalize_fs_path
+        keepers = {normalize(str(name).lower()) for name in kept}
+        whole = pathlib.Path(top)
+
+        class Path(type(whole)):
+            def rglob(self, pattern, **options):
+                if pattern == "*" and not options and self == whole:
+                    return _candidates(top, keepers, normalize)
+                return super().rglob(pattern, **options)
+
+        export.pathlib = _Shim(pathlib, Path=Path)
+        try:
+            return original(*args, **kwargs)
+        finally:
+            export.pathlib = pathlib
 
     return clean
 
@@ -487,14 +833,19 @@ def install(root):
         setattr(cls, name, vars(retrying)[key.replace(".", "_")])
     # The sidecars module's own name for open(), ahead of the built-in.
     sidecars.open = _open
+    sidecars.SidecarWriter._write_sidecar = _write_sidecar(sidecars.SidecarWriter._write_sidecar)
+    # osxphotos' record of each folder it has listed: its own name for os.
+    import osxphotos.stat_cache as stat_cache
+
+    stat_cache.os = _Shim(os, scandir=_scandir)
     # Both run only after the last photo, in this order, and are looked up
     # by name when they are. By the module's name: osxphotos.cli's own
     # "export" is the command.
     import importlib
 
     export = importlib.import_module("osxphotos.cli.export")
-    for name in ("collect_files_to_keep", "run_cleanup_command"):
-        setattr(export, name, _cleaning(getattr(export, name)))
+    export.collect_files_to_keep = _collecting(export.collect_files_to_keep, export)
+    export.run_cleanup_command = _cleaning(export.run_cleanup_command, export)
     sys.addaudithook(_audit)
 
 
