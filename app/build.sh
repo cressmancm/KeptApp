@@ -211,6 +211,11 @@ if [[ $APP_STORE == 1 ]]; then
 fi
 cp "$APP_DIR/.build/Kept.icns" "$BUNDLE/Contents/Resources/Kept.icns"
 ditto "$APP_DIR/.build/python-env" "$BUNDLE/Contents/Resources/python"
+# PyObjC's wheels ship debug symbols (.dSYM bundles) and its own test suite
+# (PyObjCTest). Nothing imports either. App Store Connect refuses a build that
+# holds them: each .dSYM carries a com.apple.xcode.dsym.* bundle identifier
+# (errors 90277 and 90278).
+find "$BUNDLE/Contents/Resources/python" \( -name 'PyObjCTest' -o -name '*.dSYM' \) -type d -prune -exec rm -rf {} +
 # Kept's launcher for osxphotos: the export never follows a link in the
 # backup folder. Sealed into the bundle with everything else.
 cp "$APP_DIR/Python/kept_export.py" "$BUNDLE/Contents/Resources/kept_export.py"
