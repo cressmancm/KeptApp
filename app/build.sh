@@ -201,13 +201,6 @@ if [[ $APP_STORE == 1 ]]; then
     # encryption is the system's own (the keychain, SMB).
     /usr/libexec/PlistBuddy -c "Add :LSApplicationCategoryType string public.app-category.utilities" \
         -c "Add :ITSAppUsesNonExemptEncryption bool false" "$BUNDLE/Contents/Info.plist"
-    # Carries the direct download's state into the sandbox container on first
-    # launch. Only under the real identifier: with it in a test build, opening
-    # that build would move the installed Kept's export.db away from it.
-    if [[ "$STORE_ID" == "com.chipcressman.Kept" ]]; then
-        cp "$APP_DIR/AppStore/container-migration.plist" \
-            "$BUNDLE/Contents/Resources/container-migration.plist"
-    fi
 fi
 cp "$APP_DIR/.build/Kept.icns" "$BUNDLE/Contents/Resources/Kept.icns"
 ditto "$APP_DIR/.build/python-env" "$BUNDLE/Contents/Resources/python"

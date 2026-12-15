@@ -78,7 +78,7 @@ flowchart TD
 | Backup folder | Its saved path | A security-scoped bookmark saved and sealed with the folder (`Destination.bookmark`), opened at launch and fresh for each backup once a share is mounted (`DestinationAccess`). Children get the folder from Kept |
 | Daily check | A plist Kept writes to `~/Library/LaunchAgents` | A plist sealed in the app (`AppStore/staleness.plist`), registered through `SMAppService`, under a label of its own |
 | Home folder | `homeDirectoryForCurrentUser` | That's the container, so the library and the folder checks use `UserHome`, and children get the container as `HOME` and `TMPDIR` |
-| State | `~/Library/Application Support/Kept`, `~/Library/Logs/Kept` | The same folders in the container. `AppStore/container-migration.plist` moves the direct download's there on first launch, in builds with the real identifier only |
+| State | `~/Library/Application Support/Kept`, `~/Library/Logs/Kept` | The same folders in the container. The direct download's state stays where it is and isn't carried over, so the first backup starts fresh |
 | Update check, Remove Kept, the move to Applications, `IdentityMigration` | Present | Left out. The GitHub request is compiled out (`#if KEPT_APP_STORE`); the rest never runs |
 | Bundled Python | Hardened runtime | Signed to inherit Kept's sandbox, which also means only a sandboxed app can start it |
 

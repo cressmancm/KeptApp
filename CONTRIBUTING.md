@@ -59,7 +59,7 @@ open .build/app-store/Kept.app
 - **It needs a certificate with a Team ID** (a Developer ID is fine). The sandboxed Python can't take the exemption a self-signed build needs.
 - **Its state is in its container:** `~/Library/Containers/com.chipcressman.Kept.StoreTest/Data/Library`, under `Application Support/Kept` and `Logs/Kept`.
 - **Quit it when you're done.** It schedules its own backups like any Kept, and setup turns on its login item and daily check. Turn both off in its Settings first.
-- **Never give a test build Kept's real identifier and open it** on a Mac that runs the direct download. With the real identifier, the build includes `container-migration.plist`, and the first launch moves that Mac's backup index into the sandbox container.
+- **Never give a test build Kept's real identifier and open it** on a Mac that runs the direct download. With the real identifier, it quits the installed Kept and shares its permissions, daily check, and keychain key.
 
 What differs is in [ARCHITECTURE.md](ARCHITECTURE.md). The entitlements, and what was measured to choose them, are in `app/app-store-entitlements.plist` and `app/python-app-store-entitlements.plist`.
 

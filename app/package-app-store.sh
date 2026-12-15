@@ -49,14 +49,6 @@ KEPT_APP_STORE=1 KEPT_APP_STORE_ID=com.chipcressman.Kept KEPT_RELEASE=1 \
     KEPT_REQUIRE_PROFILE=1 KEPT_PROVISIONING_PROFILE="$PROFILE" \
     KEPT_SIGN_IDENTITY="$APP_IDENTITY" "$APP_DIR/build.sh" --no-install
 
-# The state a Mac that ran the direct download carries into the sandbox.
-# build.sh adds it for the real identifier; a package without it would make
-# that Mac's first backup copy the whole library again.
-if [[ ! -f "$BUNDLE/Contents/Resources/container-migration.plist" ]]; then
-    echo "!!  The build has no container-migration.plist."
-    exit 1
-fi
-
 # App Store Connect refuses a package holding any file with the quarantine
 # attribute (error 91109), and only says so after the upload.
 QUARANTINED="$(xattr -r "$BUNDLE" 2>/dev/null | grep 'com\.apple\.quarantine' | head -3 || true)"
