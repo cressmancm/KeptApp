@@ -36,7 +36,7 @@ enum RemovedPhotos {
     static let backupRootVariable = "KEPT_BACKUP_ROOT"
 
     /// What osxphotos runs for each file. `{filepath|shell_quote}` is its own
-    /// template, quoted for the shell (verified against osxphotos 0.77.2 with a
+    /// template, quoted for the shell (verified against osxphotos 0.78.3 with a
     /// file named `it's a {pic}.jpg`).
     static let cleanupCommand =
         "\"$\(executableVariable)\" --hold-removed {filepath|shell_quote}"

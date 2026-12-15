@@ -774,7 +774,7 @@ def _cleaning(original, export):
         top = kwargs.get("dest_path")
         kept = kwargs.get("files_to_keep")
         if top is None or kept is None:
-            # Not called as osxphotos 0.77 calls it. Left as it is.
+            # Not called as osxphotos 0.78 calls it. Left as it is.
             return original(*args, **kwargs)
         normalize = export.normalize_fs_path
         keepers = {normalize(str(name).lower()) for name in kept}
