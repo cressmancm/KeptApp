@@ -57,6 +57,15 @@ if [[ ! -f "$BUNDLE/Contents/Resources/container-migration.plist" ]]; then
     exit 1
 fi
 
+# App Store Connect refuses a package holding any file with the quarantine
+# attribute (error 91109), and only says so after the upload.
+QUARANTINED="$(xattr -r "$BUNDLE" 2>/dev/null | grep 'com\.apple\.quarantine' | head -3 || true)"
+if [[ -n "$QUARANTINED" ]]; then
+    echo "!!  Files in the build carry com.apple.quarantine:"
+    echo "$QUARANTINED"
+    exit 1
+fi
+
 PLIST="$BUNDLE/Contents/Info.plist"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$PLIST")"
 mkdir -p "$DIST"

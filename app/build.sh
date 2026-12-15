@@ -306,7 +306,11 @@ elif [[ $TEAM_SIGNED == 1 && -f "$PROFILE" ]]; then
         echo "!!  $PROFILE expired on $EXPIRES. Download a new one."
         exit 1
     fi
-    cp "$PROFILE" "$BUNDLE/Contents/embedded.provisionprofile"
+    # A downloaded profile carries com.apple.quarantine, and macOS's cp copies
+    # extended attributes. App Store Connect refuses a package with a
+    # quarantined file in it (error 91109), so the copy is made without them.
+    cp -X "$PROFILE" "$BUNDLE/Contents/embedded.provisionprofile"
+    xattr -c "$BUNDLE/Contents/embedded.provisionprofile"
     plutil -insert 'com\.apple\.application-identifier' -string "$APP_ID" "$APP_ENTITLEMENTS"
     plutil -insert 'com\.apple\.developer\.team-identifier' -string "$TEAM_ID" "$APP_ENTITLEMENTS"
     echo "==> Keychain: data protection ($APP_ID, profile expires ${EXPIRES%%T*})"
