@@ -21,7 +21,7 @@ PBS_URL="https://github.com/astral-sh/python-build-standalone/releases/download/
 # From the release's SHA256SUMS. Checked before the archive is unpacked: the
 # interpreter ends up running with Kept's access to the Photos library.
 PBS_SHA256="dca7c3bac21f023cf294705b27f4f3e9c70399c40790ebb81e8d0eff15b00770"
-OSXPHOTOS_VERSION="0.77.2"
+OSXPHOTOS_VERSION="0.78.3"
 # Every package, osxphotos' dependencies included, pinned with hashes. Without
 # it `pip install osxphotos==…` resolved ~75 dependencies to whatever was newest
 # on the day, so any one of them publishing a bad release would have shipped,
