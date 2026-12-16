@@ -104,6 +104,66 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(calls.last, "/bin/ls")
     }
 
+    /// Since macOS 27.3 the first read of a share Kept just mounted can be
+    /// refused for a moment though the permission is on.
+    func testAShareRefusedRightAfterMountingGetsAnotherRead() async throws {
+        let mounted = Mutex(false)
+        let probes = Mutex(0)
+        let commands = FakeCommands { call, _ in
+            switch call.executable {
+            case "/sbin/mount":
+                return .ok(mounted.withLock { $0 } ? Self.mountedLine : "")
+            case "/bin/ls":
+                let n = probes.withLock { n in n += 1; return n }
+                return n == 1 ? .failed("ls: /Volumes/Photos: Operation not permitted") : .ok()
+            default:
+                return .ok()
+            }
+        }
+        let engine = BackupEngine(
+            timing: fast,
+            mountShare: { _, _ in
+                mounted.withLock { $0 = true }
+                return 0
+            },
+            command: commands.runner)
+        nonisolated(unsafe) let log = try runLog()
+        try await engine.ensureMount(share, log)
+        XCTAssertEqual(probes.withLock { $0 }, 2)
+    }
+
+    /// A share that stays refused is still a permission to turn on.
+    func testAShareThatStaysRefusedAfterMountingIsAPermissionProblem() async throws {
+        let mounted = Mutex(false)
+        let commands = FakeCommands { call, _ in
+            switch call.executable {
+            case "/sbin/mount":
+                return .ok(mounted.withLock { $0 } ? Self.mountedLine : "")
+            case "/bin/ls":
+                return .failed("ls: /Volumes/Photos: Operation not permitted")
+            default:
+                return .ok()
+            }
+        }
+        var timing = fast
+        timing.accessSettle = .milliseconds(50)
+        let engine = BackupEngine(
+            timing: timing,
+            mountShare: { _, _ in
+                mounted.withLock { $0 = true }
+                return 0
+            },
+            command: commands.runner)
+        nonisolated(unsafe) let log = try runLog()
+        do {
+            try await engine.ensureMount(share, log)
+            XCTFail("Expected the refused share to fail")
+        } catch let error as BackupError {
+            XCTAssertEqual(error.kind, .setupFailed)
+        }
+        XCTAssertFalse(commands.executables.contains("/usr/sbin/diskutil"))
+    }
+
     /// Without Full Disk Access a share takes its own permission. Refused,
     /// the probe fails at once with "Operation not permitted": that's a
     /// permission to turn on, not a stale share to force off and remount.

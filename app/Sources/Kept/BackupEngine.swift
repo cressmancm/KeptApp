@@ -54,6 +54,10 @@ actor BackupEngine {
         var emptyFolders: TimeInterval = Config.emptyFoldersTimeoutSecs
         /// How long a killed child gets to end. See ChildProcess.grace.
         var grace: Duration = ChildProcess.grace
+        /// How long the first read of a share Kept just mounted may be
+        /// refused before that counts as a permission that's off. See
+        /// freshMountIsHealthy.
+        var accessSettle: Duration = .seconds(20)
     }
 
     /// Runs a child process: executable, arguments, timeout, stop signal.
@@ -533,6 +537,56 @@ actor BackupEngine {
         return probe.status == 0
     }
 
+    /// The first read of a share Kept just mounted, with the longer probe: its
+    /// disks may still be waking.
+    ///
+    /// Since macOS 27.3 that read can be refused though the permission is on.
+    /// Measured 2026-12-15 and 2026-12-16 with the App Store flavor: the
+    /// 2:00 backup mounted the share, the read a second later failed with
+    /// "Operation not permitted", and the retry an hour later, the share
+    /// still mounted, read it. On 27.2 the same read worked. So the
+    /// sandbox's bookmark is opened for the new mount before the read, and
+    /// a refusal gets a little time before it's reported as a permission.
+    private func freshMountIsHealthy(
+        _ mountPoint: String, _ dest: Destination, _ runLog: RunLog
+    ) async throws -> Bool {
+        let clock = ContinuousClock()
+        let started = clock.now
+        var refused = false
+        while true {
+            // What it says is reported by ensureDestinationReady, which opens
+            // it again.
+            _ = await volumeLane.run(timeout: timing.volumeCall) {
+                DestinationAccess.open(dest, fresh: true)
+            }
+            let probe = await command("/bin/ls", [mountPoint], timing.slowProbe, stop)
+            try throwIfStopped()
+            if Self.isNotAllowed(probe) {
+                guard started.duration(to: clock.now) < timing.accessSettle else {
+                    throw notAllowed(dest, runLog)
+                }
+                if !refused {
+                    runLog.log(
+                        "macOS refused the first read of the share; trying again for up to "
+                            + "\(timing.accessSettle.components.seconds)s.")
+                    refused = true
+                }
+                try? await Task.sleep(for: timing.mountPoll)
+                try throwIfStopped()
+                continue
+            }
+            if refused {
+                runLog.log(
+                    "The share opened after \(started.duration(to: clock.now).components.seconds)s.")
+            }
+            if probe.timedOut {
+                runLog.log("Mount probe hung for \(Int(timing.slowProbe))s.")
+                return false
+            }
+            return probe.status == 0
+        }
+    }
+
     private func isMounted(_ mountPoint: String) async -> Bool {
         let result = await command("/sbin/mount", [], 30, stop)
         return result.stdout.contains(" on \(mountPoint) (smbfs")
@@ -614,9 +668,7 @@ actor BackupEngine {
             try? await Task.sleep(for: timing.mountPoll)
             try throwIfStopped()
         }
-        // The longer probe: a share that was just mounted may still be waking
-        // its disks.
-        let healthy = try await mountIsHealthy(mountPoint, dest, runLog, timeout: timing.slowProbe)
+        let healthy = try await freshMountIsHealthy(mountPoint, dest, runLog)
         try throwIfStopped()
         guard healthy else {
             throw BackupError(
